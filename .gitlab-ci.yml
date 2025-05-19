@@ -1,0 +1,148 @@
+stages:
+  - lint
+  - test
+  - build
+  - deploy
+  - security
+
+variables:
+  DOCKER_DRIVER: overlay2
+  DOCKER_TLS_CERTDIR: ""
+
+lint:
+  stage: lint
+  image: python:3.11-slim
+  before_script:
+    - apt-get update && apt-get install -y curl
+    - curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+    - apt-get install -y nodejs
+    - cd backend
+    - pip install -r requirements.txt
+    - pip install flake8 black isort mypy
+    - cd ../frontend
+    - npm ci
+  script:
+    - cd $CI_PROJECT_DIR/backend
+    - flake8 app
+    - black --check app
+    - isort --check app
+    - mypy app
+    - cd $CI_PROJECT_DIR/frontend
+    - npm run lint
+  cache:
+    paths:
+      - backend/.mypy_cache/
+      - frontend/node_modules/
+
+test:
+  stage: test
+  image: python:3.11-slim
+  services:
+    - name: redis:7-alpine
+      alias: redis
+  before_script:
+    - apt-get update && apt-get install -y curl
+    - curl -fsSL https://deb.nodesource.com/setup_20.x | bash -
+    - apt-get install -y nodejs
+    - cd backend
+    - pip install -r requirements.txt
+    - pip install pytest pytest-asyncio pytest-cov
+    - cd ../frontend
+    - npm ci
+  script:
+    - cd $CI_PROJECT_DIR/backend
+    - pytest --cov=app --cov-report=xml
+    - cd $CI_PROJECT_DIR/frontend
+    - npm test -- --coverage
+  artifacts:
+    reports:
+      coverage_report:
+        coverage_format: cobertura
+        path: backend/coverage.xml
+  cache:
+    paths:
+      - backend/.pytest_cache/
+      - frontend/node_modules/
+  variables:
+    REDIS_URL: redis://redis:6379/0
+    OPENAI_API_KEY: ${OPENAI_API_KEY}
+    WEAVIATE_URL: "mock"
+
+build:
+  stage: build
+  image: docker:20.10.16
+  services:
+    - docker:20.10.16-dind
+  before_script:
+    - docker login -u $CI_REGISTRY_USER -p $CI_REGISTRY_PASSWORD $CI_REGISTRY
+  script:
+    - |
+      if [[ "$CI_COMMIT_BRANCH" == "$CI_DEFAULT_BRANCH" ]]; then
+        TAG="latest"
+        OTAG=$CI_COMMIT_SHA
+      else
+        TAG=$CI_COMMIT_REF_SLUG
+        OTAG=$TAG
+      fi
+    - docker build -t $CI_REGISTRY_IMAGE/backend:$TAG -t $CI_REGISTRY_IMAGE/backend:$OTAG ./backend
+    - docker build -t $CI_REGISTRY_IMAGE/frontend:$TAG -t $CI_REGISTRY_IMAGE/frontend:$OTAG ./frontend
+    - docker push $CI_REGISTRY_IMAGE/backend:$TAG
+    - docker push $CI_REGISTRY_IMAGE/backend:$OTAG
+    - docker push $CI_REGISTRY_IMAGE/frontend:$TAG
+    - docker push $CI_REGISTRY_IMAGE/frontend:$OTAG
+
+deploy:staging:
+  stage: deploy
+  image: alpine:3.16
+  before_script:
+    - apk add --no-cache curl bash
+    - curl -LO "https://dl.k8s.io/release/v1.26.0/bin/linux/amd64/kubectl"
+    - chmod +x kubectl && mv kubectl /usr/local/bin/
+    - mkdir -p $HOME/.kube
+    - echo "$KUBE_CONFIG" > $HOME/.kube/config
+    - chmod 600 $HOME/.kube/config
+  script:
+    - kubectl set image deployment/ai-agent-backend backend=$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -n staging
+    - kubectl set image deployment/ai-agent-frontend frontend=$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -n staging
+    - kubectl rollout status deployment/ai-agent-backend -n staging
+    - kubectl rollout status deployment/ai-agent-frontend -n staging
+  environment:
+    name: staging
+  only:
+    - main
+  when: manual
+
+deploy:production:
+  stage: deploy
+  image: alpine:3.16
+  before_script:
+    - apk add --no-cache curl bash
+    - curl -LO "https://dl.k8s.io/release/v1.26.0/bin/linux/amd64/kubectl"
+    - chmod +x kubectl && mv kubectl /usr/local/bin/
+    - mkdir -p $HOME/.kube
+    - echo "$KUBE_CONFIG" > $HOME/.kube/config
+    - chmod 600 $HOME/.kube/config
+  script:
+    - kubectl set image deployment/ai-agent-backend backend=$CI_REGISTRY_IMAGE/backend:$CI_COMMIT_SHA -n production
+    - kubectl set image deployment/ai-agent-frontend frontend=$CI_REGISTRY_IMAGE/frontend:$CI_COMMIT_SHA -n production
+    - kubectl rollout status deployment/ai-agent-backend -n production
+    - kubectl rollout status deployment/ai-agent-frontend -n production
+  environment:
+    name: production
+  only:
+    - tags
+  when: manual
+
+security:scan:
+  stage: security
+  image: docker:20.10.16
+  services:
+    - docker:20.10.16-dind
+  script:
+    - docker run --rm -v $(pwd):/app owasp/zap2docker-stable zap-baseline.py -t https://${CI_PROJECT_NAME}-staging.example.com -g gen.conf -r security-report.html || true
+  artifacts:
+    paths:
+      - security-report.html
+  only:
+    - main
+  allow_failure: true

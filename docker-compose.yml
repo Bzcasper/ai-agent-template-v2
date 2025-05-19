@@ -1,0 +1,105 @@
+version: '3.8'
+
+services:
+  # Frontend service
+  frontend:
+    build: ./frontend
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+      - /app/.next
+    ports:
+      - "3000:3000"
+    environment:
+      - NODE_ENV=development
+      - NEXT_PUBLIC_API_URL=http://localhost:8000
+    depends_on:
+      - backend
+
+  # Backend service with FastAPI & AI toolkit
+  backend:
+    build: ./backend
+    volumes:
+      - ./backend:/app
+      - ./agents:/app/agents
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONUNBUFFERED=1
+      - LOG_LEVEL=INFO
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - SUPABASE_URL=${SUPABASE_URL}
+      - SUPABASE_KEY=${SUPABASE_KEY}
+      - WEAVIATE_URL=http://weaviate:8080
+      - MODAL_TOKEN_ID=${MODAL_TOKEN_ID}
+      - MODAL_TOKEN_SECRET=${MODAL_TOKEN_SECRET}
+      - REDIS_URL=redis://redis:6379/0
+    depends_on:
+      - weaviate
+      - redis
+
+  # Weaviate Vector Database with hybrid search
+  weaviate:
+    image: semitechnologies/weaviate:1.23.0
+    ports:
+      - "8080:8080"
+    volumes:
+      - weaviate_data:/var/lib/weaviate
+    environment:
+      - QUERY_DEFAULTS_LIMIT=25
+      - AUTHENTICATION_ANONYMOUS_ACCESS_ENABLED=true
+      - PERSISTENCE_DATA_PATH=/var/lib/weaviate
+      - DEFAULT_VECTORIZER_MODULE=text2vec-openai
+      - ENABLE_MODULES=text2vec-openai,text2vec-transformers,ref2vec-centroid,generative-openai
+      - CLUSTER_HOSTNAME=node1
+      - TRANSFORMERS_INFERENCE_API=http://transformers:8080
+      - OPENAI_APIKEY=${OPENAI_API_KEY}
+
+  # Transformer models for hybrid search
+  transformers:
+    image: semitechnologies/transformers-inference:sentence-transformers-all-mpnet-base-v2
+    environment:
+      - ENABLE_CUDA=0
+
+  # Redis for caching and persistent memory
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --save 60 1 --loglevel warning
+
+  # n8n for workflow automation
+  n8n:
+    image: n8nio/n8n:latest
+    ports:
+      - "5678:5678"
+    volumes:
+      - n8n_data:/home/node/.n8n
+    environment:
+      - N8N_ENCRYPTION_KEY=${N8N_ENCRYPTION_KEY}
+      - N8N_PORT=5678
+      - NODE_ENV=production
+      - WEBHOOK_URL=http://n8n:5678/
+
+  # Supabase (optional - can be used with hosted version instead)
+  supabase:
+    image: supabase/supabase-local:latest
+    ports:
+      - "54321:54321"  # API, Studio
+      - "54322:54322"  # PG Database
+      - "54323:54323"  # Kong
+    volumes:
+      - supabase_data:/var/lib/postgresql/data
+    environment:
+      POSTGRES_PASSWORD: postgres
+      JWT_SECRET: super-secret-jwt-token
+
+volumes:
+  weaviate_data:
+  redis_data:
+  n8n_data:
+  supabase_data:

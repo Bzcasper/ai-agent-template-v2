@@ -1,0 +1,64 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: windsurf-agent-backend
+  labels:
+    app: windsurf-agent-backend
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: windsurf-agent-backend
+  template:
+    metadata:
+      labels:
+        app: windsurf-agent-backend
+    spec:
+      containers:
+      - name: agent-backend
+        image: ${REGISTRY}/windsurf-agent-backend:${TAG}
+        ports:
+        - containerPort: 8000
+        env:
+        - name: LOG_LEVEL
+          value: "INFO"
+        - name: OPENAI_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-api-keys
+              key: openai-api-key
+        - name: ANTHROPIC_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-api-keys
+              key: anthropic-api-key
+        - name: GOOGLE_API_KEY
+          valueFrom:
+            secretKeyRef:
+              name: ai-api-keys
+              key: google-api-key
+        - name: WEAVIATE_URL
+          value: "http://weaviate-service:8080"
+        - name: REDIS_URL
+          value: "redis://redis-service:6379/0"
+        resources:
+          requests:
+            memory: "512Mi"
+            cpu: "250m"
+          limits:
+            memory: "1Gi"
+            cpu: "500m"
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 30
+          periodSeconds: 15
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8000
+          initialDelaySeconds: 5
+          periodSeconds: 10
+      imagePullSecrets:
+      - name: regcred
