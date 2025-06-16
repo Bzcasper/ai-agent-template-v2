@@ -34,7 +34,7 @@ modal==0.53.3486
 numpy==1.26.1
 pandas==2.1.2
 httpx==0.25.1
-requests==2.31.0
+requests==2.32.4
 tenacity==8.2.3
 anyio==3.7.1
 loguru==0.7.2
