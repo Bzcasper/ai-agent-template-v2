@@ -17,7 +17,7 @@ tiktoken==0.5.1
 
 # Agent Infrastructure
 langchain==0.0.335
-langchain-openai==0.0.2
+langchain-openai==0.3.30
 langchain-community==0.0.9
 langgraph==0.0.24
 instructor==0.4.2
